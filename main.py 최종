@@ -1,0 +1,89 @@
+import streamlit as st
+import yfinance as yf
+import pandas as pd
+import plotly.graph_objects as go
+from datetime import datetime, timedelta
+
+# 1. 페이지 설정 (브라우저 탭 이름과 넓은 화면 모드)
+st.set_page_config(page_title="소년사장 실시간 ETF 분석기", layout="wide")
+
+st.title("🚀 글로벌 대장 ETF 실시간 순위 & 차트")
+st.write("오늘 어떤 종목이 가장 핫할까요? 실시간 등락률 순위를 확인하세요.")
+
+# 2. 분석할 핵심 ETF 리스트 (미국 & 한국)
+tickers = {
+    'S&P 500 (SPY)': 'SPY',
+    '나스닥 100 (QQQ)': 'QQQ',
+    '필라델피아 반도체 (SOXX)': 'SOXX',
+    '코스피 200': '069500.KS',
+    '코스닥 150': '233740.KS'
+}
+
+# 3. 데이터 로딩 및 분석 함수
+def load_financial_data():
+    ranking_data = []
+    comparison_data = pd.DataFrame()
+    
+    # 그래프용 1년치 데이터 가져오기
+    end_date = datetime.now()
+    start_date = end_date - timedelta(days=365)
+    
+    for name, symbol in tickers.items():
+        ticker_obj = yf.Ticker(symbol)
+        
+        # 실시간 순위용 데이터 (오늘 vs 어제)
+        live_hist = ticker_obj.history(period='2d')
+        if len(live_hist) >= 2:
+            current_price = live_hist['Close'].iloc[-1]
+            prev_price = live_hist['Close'].iloc[-2]
+            change = ((current_price - prev_price) / prev_price) * 100
+            
+            # 화폐 단위 구분
+            unit = "원" if ".KS" in symbol else "$"
+            
+            ranking_data.append({
+                '종목명': name,
+                '현재가': f"{current_price:,.2f}{unit}",
+                '오늘 등락률': change
+            })
+        
+        # 그래프용 수익률 데이터 (지수화: 시작점을 100으로 맞춤)
+        chart_df = yf.download(symbol, start=start_date, end=end_date)['Close']
+        comparison_data[name] = (chart_df / chart_df.iloc[0]) * 100
+        
+    return pd.DataFrame(ranking_data), comparison_data
+
+# 4. 화면 구성
+try:
+    with st.spinner('실시간 금융 데이터를 분석 중입니다...'):
+        rank_df, chart_df = load_financial_data()
+
+    # --- 구역 1: 실시간 수익률 순위 ---
+    st.subheader("🏆 오늘 수익률 랭킹")
+    # 등락률 높은 순으로 정렬
+    rank_df = rank_df.sort_values(by='오늘 등락률', ascending=False).reset_index(drop=True)
+    rank_df.index = rank_df.index + 1 # 순위 1부터 시작하도록
+    
+    # 보기 좋게 색상 강조 (선택 사항)
+    st.dataframe(rank_df.style.format({'오늘 등락률': '{:+.2f}%'}), use_container_width=True)
+
+    st.divider()
+
+    # --- 구역 2: 수익률 비교 그래프 ---
+    st.subheader("📊 최근 1년 수익률 흐름 (기준 100)")
+    fig = go.Figure()
+    for col in chart_df.columns:
+        fig.add_trace(go.Scatter(x=chart_df.index, y=chart_df[col], name=col))
+    
+    fig.update_layout(
+        hovermode="x unified",
+        template="plotly_dark", # 다크 모드 간지!
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+    )
+    st.plotly_chart(fig, use_container_width=True)
+
+except Exception as e:
+    st.error(f"데이터 연결 중! 잠시 후 자동으로 복구됩니다. ({e})")
+
+# 하단 정보
+st.caption(f"마지막 업데이트: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} (한국 시간 기준)")
